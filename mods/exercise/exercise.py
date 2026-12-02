@@ -24,6 +24,7 @@ Files of the mod, beside this script:
   body.json       the body polygons for the muscle image (from react-body-highlighter, MIT)
 """
 import fcntl
+import hashlib
 import json
 import os
 import sys
@@ -66,12 +67,9 @@ def clock(ts):
     return datetime.fromtimestamp(ts).strftime("%H:%M")
 
 
-def stats(now):
-    """Totals for today, the all-time count and the streak, from the log."""
-    days = {}  # date -> number of done exercises
-    today = datetime.fromtimestamp(now).date()
-    key = today.strftime("%Y-%m-%d")
-    reps = seconds = total = 0
+def done_rows():
+    """The log lines of the done exercises, oldest first."""
+    rows = []
     try:
         with LOG.open() as f:
             for line in f:
@@ -79,17 +77,26 @@ def stats(now):
                     row = json.loads(line)
                 except ValueError:
                     continue
-                if row.get("result") != "done":
-                    continue
-                total += 1
-                days[row.get("date")] = days.get(row.get("date"), 0) + 1
-                if row.get("date") == key:
-                    if row.get("unit") == "seconds":
-                        seconds += int(row.get("amount") or 0)
-                    else:
-                        reps += int(row.get("amount") or 0)
+                if row.get("result") == "done":
+                    rows.append(row)
     except OSError:
         pass
+    return rows
+
+
+def stats(now, rows):
+    """Totals for today, the all-time count, the streak and the week, from the done log lines."""
+    days = {}  # date -> number of done exercises
+    today = datetime.fromtimestamp(now).date()
+    key = today.strftime("%Y-%m-%d")
+    reps = seconds = 0
+    for row in rows:
+        days[row.get("date")] = days.get(row.get("date"), 0) + 1
+        if row.get("date") == key:
+            if row.get("unit") == "seconds":
+                seconds += int(row.get("amount") or 0)
+            else:
+                reps += int(row.get("amount") or 0)
 
     # Streak: days in a row with one or more done exercises. A Saturday or Sunday with none
     # does not break it. Today with none does not break it either: the day is not over.
@@ -103,13 +110,66 @@ def stats(now):
         elif day.weekday() < 5:
             break
         day -= timedelta(days=1)
+
+    # This week, Monday to Sunday.
+    monday = today - timedelta(days=today.weekday())
+    week = []
+    for i in range(7):
+        d = monday + timedelta(days=i)
+        week.append({"day": d.strftime("%a"), "count": days.get(d.strftime("%Y-%m-%d"), 0), "today": d == today})
     return {
         "done_today": days.get(key, 0),
         "reps_today": reps,
         "seconds_today": seconds,
-        "done_total": total,
+        "done_total": len(rows),
         "streak": streak,
+        "week": week,
     }
+
+
+def rest(now, rows, exercises, owned, state):
+    """What the block shows between exercises: today's muscles, the weak spot, the next exercise."""
+    by_id = {e.get("id"): e for e in exercises}
+    today = datetime.fromtimestamp(now).strftime("%Y-%m-%d")
+    since = (datetime.fromtimestamp(now) - timedelta(days=6)).strftime("%Y-%m-%d")
+
+    # Today: how many done exercises used each muscle. 3 or more gives the strongest red.
+    count = {}
+    names = []
+    for row in rows:
+        if row.get("date") == today:
+            names.append(row.get("name") or row.get("id") or "")
+            for muscle in (by_id.get(row.get("id")) or {}).get("muscles") or []:
+                count[muscle] = count.get(muscle, 0) + 1
+    colors = {m: HEAT[min(n, 3)] for m, n in count.items()}
+    image = None
+    if colors:
+        key = hashlib.md5(json.dumps(sorted(colors.items())).encode()).hexdigest()[:10]
+        image = draw_body(colors, f"{FIGURES}/today-{key}.png", replaces="today-*.png")
+
+    # The last 7 days: the group with the fewest done exercises, among the groups the person can do.
+    groups = {}
+    for e in exercises:
+        if usable(e, owned) and e.get("group"):
+            groups.setdefault(e["group"], 0)
+    recent = 0
+    for row in rows:
+        group = (by_id.get(row.get("id")) or {}).get("group")
+        if (row.get("date") or "") >= since and group in groups:
+            groups[group] += 1
+            recent += 1
+    weak = min(groups, key=groups.get) if groups and recent >= 5 else None
+
+    # The exercise the rotation gives next.
+    upcoming = None
+    if exercises:
+        start = int(state.get("next_index") or 0)
+        order = [(start + i) % len(exercises) for i in range(len(exercises))]
+        index = next((i for i in order if usable(exercises[i], owned)), None)
+        if index is not None:
+            e = exercises[index]
+            upcoming = {"name": e.get("name"), "amount": e.get("amount"), "unit": e.get("unit")}
+    return {"today_figure": image, "today_names": names[::-1], "weak": weak, "upcoming": upcoming}
 
 
 def finish(state, result, now):
@@ -131,15 +191,27 @@ def finish(state, result, now):
     state["last_finished_at"] = int(now)
 
 
+RED = (229, 72, 77, 255)
+GREY = (93, 93, 93, 255)
+# Today's muscle map: 1, 2, and 3 or more done exercises for a muscle.
+HEAT = {1: (138, 72, 76, 255), 2: (190, 72, 77, 255), 3: (245, 78, 84, 255)}
+
+
 def figure(muscles):
-    """The app path of a front and back body image with these muscles in red, or None.
-    Makes the image the first time a set of muscles is shown."""
+    """The app path of a front and back body image with these muscles in red, or None."""
+    hit = sorted(set(muscles or []))
+    return draw_body({m: RED for m in hit}, f"{FIGURES}/{'+'.join(hit)}.png")
+
+
+def draw_body(colors, rel, replaces=None):
+    """The app path `rel` of a front and back body image with the muscles in `colors` in their
+    color, or None. Makes the image if it is not there. `replaces`: a file pattern in the same
+    folder; a new image removes the older images that match it."""
     body = read_json(BODY, {})
     front, back = body.get("front") or {}, body.get("back") or {}
-    hit = sorted({m for m in muscles or [] if m in front or m in back})
-    if not hit:
+    colors = {m: c for m, c in colors.items() if m in front or m in back}
+    if not colors:
         return None
-    rel = f"{FIGURES}/{'+'.join(hit)}.png"
     path = APP / rel
     try:
         if path.exists() and path.stat().st_mtime >= BODY.stat().st_mtime:
@@ -156,15 +228,18 @@ def figure(muscles):
             # The two drawings have different heights in the data: make both 2000 high.
             top = max(float(y) for shapes in side.values() for points in shapes for y in points.split()[1::2])
             fit = height / top
-            # Red last, so it is on top of its neighbours.
-            for name in sorted(side, key=lambda n: n in hit):
-                fill = (229, 72, 77, 255) if name in hit else (93, 93, 93, 255)
+            # Colored muscles last, so they are on top of their neighbours.
+            for name in sorted(side, key=lambda n: n in colors):
+                fill = colors.get(name, GREY)
                 for points in side[name]:
                     v = [float(n) for n in points.split()]
                     xy = [((dx + x * fit) * scale, y * fit * scale) for x, y in zip(v[0::2], v[1::2])]
                     if len(xy) >= 3:
                         draw.polygon(xy, fill=fill)
         path.parent.mkdir(parents=True, exist_ok=True)
+        if replaces:
+            for old in path.parent.glob(replaces):
+                old.unlink()
         tmp = path.with_suffix(".tmp")
         big.resize((big.width // over, big.height // over), Image.LANCZOS).save(tmp, "PNG")
         os.replace(tmp, path)
@@ -194,9 +269,16 @@ def view(state, config, now, profile):
         listed = next((e for e in config.get("exercises") or [] if e.get("id") == pending.get("id")), pending)
         muscles = listed.get("muscles") or []
         pending = {**pending, "muscles": muscles, "figure": figure(muscles)}
+    rows = done_rows()
+    owned = set((profile or {}).get("equipment") or [])
+    last = state.get("last_finished_at") or 0
     out = {
         "pending": pending,
-        **stats(now),
+        **stats(now, rows),
+        # Between exercises only: it costs an image the first time the muscles of today change.
+        **(rest(now, rows, config.get("exercises") or [], owned, state) if not pending else {}),
+        # 0 to 1: how much of the cooldown is over.
+        "cooldown_done": round(min(1, max(0, (now - last) / cooldown)), 3) if cooldown and next_at > now else None,
         "snoozed_until": clock(snooze_until) if snooze_until > now else None,
         "next_after": clock(next_at) if next_at > now else None,
         "snooze_minutes": config.get("snooze_minutes", 30),

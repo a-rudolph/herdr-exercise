@@ -7,7 +7,7 @@
 // this mod asks for your equipment in chat and records it (see INSTALL.md).
 import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { theme, appHome, exec, checking, agents, watchFolder, playSound } from "herdr";
+import { theme, settings, appHome, exec, checking, agents, watchFolder, playSound } from "herdr";
 
 const SCRIPT = `${appHome()}/mods/exercise/exercise.py`;
 const DIR = `${appHome()}/data/exercise`; // the person's list, state, log and equipment
@@ -26,6 +26,7 @@ export default class Exercise extends View {
   init(_props, cx) {
     this.data = null;
     this.timer = null; // { since, endsAt } while a countdown runs
+    this.width = 268; // the block's width in px, for the cooldown bar
     if (checking()) return;
     this.load("state", cx);
     cx.timer.every(EVERY, (cx) => this.load("state", cx));
@@ -94,6 +95,30 @@ export default class Exercise extends View {
       .child(label);
   }
 
+  // Between exercises: the next one, today's muscle map, the weak spot and the week.
+  rest(d, t) {
+    const most = Math.max(1, ...(d.week ?? []).map((w) => w.count));
+    const up = d.upcoming;
+    return v_flex().gap(5)
+      .when(Boolean(up), (el) => el.child(div().truncate().text_size(11).text_color(t.muted)
+        .child(`Next: ${up.name} · ${amount(up)}`)))
+      .when(Boolean(d.today_figure), (el) => el.child(h_flex().justify_center()
+        .child(div().id("ex-today").flex_none()
+          .tooltip(`Done today, newest first:\n${(d.today_names ?? []).join("\n")}`)
+          .child(image(d.today_figure).w(158).h(150)))))
+      .when(!d.today_figure, (el) => el.child(div().py(8).text_size(10.5).text_color(t.dim)
+        .child("No exercise done today. Your muscle map for the day shows here.")))
+      .when(Boolean(d.weak), (el) => el.child(div().truncate().text_size(10.5).text_color(t.dim)
+        .child(`Least worked in the last 7 days: ${d.weak}`)))
+      // One bar for each day of this week. The height is the done count of the day.
+      .child(h_flex().gap(4).items_end().children((d.week ?? []).map((w) =>
+        v_flex().id(`ex-day-${w.day}`).flex_1().gap(2).items_center()
+          .tooltip(`${w.day}: ${w.count} done`)
+          .child(div().w_full().h(w.count ? Math.max(3, Math.round((22 * w.count) / most)) : 2).rounded(2)
+            .bg(w.count ? (w.today ? t.accent : t.muted) : t.border))
+          .child(div().text_size(9.5).text_color(w.today ? t.foreground : t.dim).child(w.day[0])))));
+  }
+
   render() {
     const t = theme();
     const d = this.data;
@@ -140,20 +165,30 @@ export default class Exercise extends View {
     } else if (d.snoozed_until) {
       body = v_flex().px(16).gap(6)
         .child(div().text_color(t.dim).child(`Snoozed until ${d.snoozed_until}`))
-        .child(h_flex().child(this.button("resume", "Resume", "End the snooze now", t, false)));
+        .child(h_flex().child(this.button("resume", "Resume", "End the snooze now", t, false)))
+        .child(this.rest(d, t));
     } else if (d.next_after) {
+      const full = Math.max(40, this.width - 32);
       body = v_flex().px(16).gap(6)
         .child(div().text_color(t.dim).child(`Next exercise after ${d.next_after}`))
+        // The cooldown: the bar is full when the next exercise is available.
+        .child(div().w(full).h(3).rounded(2).bg(t.border)
+          .child(div().w(Math.round(full * (d.cooldown_done ?? 0))).h(3).rounded(2).bg(t.accent)))
         .child(h_flex().gap(6)
           .child(this.button("now", "Start now", "Start the next exercise now, with no wait", t, true))
-          .child(this.button("snooze", "Snooze", `No exercises for ${d.snooze_minutes} minutes`, t, false)));
+          .child(this.button("snooze", "Snooze", `No exercises for ${d.snooze_minutes} minutes`, t, false)))
+        .child(this.rest(d, t));
     } else {
       body = v_flex().px(16).gap(6)
         .child(div().text_color(t.dim).child("Ready. Your next prompt starts an exercise."))
-        .child(h_flex().child(this.button("now", "Start now", "Start the next exercise now", t, true)));
+        .child(h_flex().child(this.button("now", "Start now", "Start the next exercise now", t, true)))
+        .child(this.rest(d, t));
     }
 
-    return v_flex().size_full().bg(t.chrome).border_t(1).border_color(t.border).text_size(12).pb(6)
+    return v_flex().id("ex-root").on_size_change((size, cx) => {
+      const width = size.width / (settings()?.zoom || 1);
+      if (Math.abs(width - this.width) > 1) { this.width = width; cx.notify(); }
+    }).size_full().bg(t.chrome).border_t(1).border_color(t.border).text_size(12).pb(6)
       .child(header)
       .child(body);
   }

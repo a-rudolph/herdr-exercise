@@ -10,6 +10,7 @@ When you send a prompt to Claude Code, this mod can give you the next exercise: 
 - 41 exercises. You get only those for the equipment you have, or those that need none.
 - A countdown for timed exercises, which records the exercise at zero.
 - Totals for today and a streak.
+- Between exercises: a muscle map of your day, the least worked group, and a bar for each day of the week.
 - Snooze for meetings.
 
 ## Install

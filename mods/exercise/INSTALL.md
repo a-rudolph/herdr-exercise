@@ -32,7 +32,7 @@ A sidebar column is the usual location. The block needs a width of 236 px or mor
   "id": "exercise",
   "type": "block",
   "content": { "mod": "exercise" },
-  "size": { "px": 326 },
+  "size": { "px": 344 },
   "min": 60
 }
 ```
