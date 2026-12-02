@@ -24,18 +24,18 @@ With no exercise pending, the body is one `dim` line and one row of buttons:
 
 ## How it behaves
 
-- **Trigger**: a Claude Code `UserPromptSubmit` hook runs `exercise.py prompt`. It selects the next exercise only if none is pending, the cooldown since the last Done or Skip is over, and no snooze is active. Headless runs (`CLAUDE_CODE_ENTRYPOINT` starts with `sdk`) are ignored.
-- **Rotation**: the exercises come in the order of the list. An exercise whose `equipment` the person does not have is passed over.
+- **Trigger**: each prompt the person sends to Claude Code can start the next exercise. It starts only if none is pending, the cooldown since the last Done or Skip is over, and no snooze is active. Prompts from headless runs start nothing.
+- **Rotation**: the exercises come in the order of the list. An exercise that needs equipment the person does not have is passed over.
 - **Done**: records the exercise in the log, starts the cooldown.
 - **Skip**: records a skip, starts the cooldown. A skip does not count for the totals or the streak.
-- **Snooze**: no new exercise for `snooze_minutes`. A pending exercise goes back in the rotation and returns first.
+- **Snooze**: no new exercise for the snooze time (30 minutes at the start). A pending exercise goes back in the rotation and returns first.
 - **Resume**: ends the snooze.
 - **Start now**: selects the next exercise at once. It ignores the cooldown and ends a snooze.
 - **▶ Start** (timed exercises): the amount counts down each second (`23 s`), and the button becomes `■ Stop`. At zero the app plays its `done` sound and the exercise is recorded as done. `■ Stop` cancels and records nothing. Done, Skip and Snooze also stop the countdown.
 - **Agent statuses**: the count of agents with status `blocked` or `done` shows on the agents line. `working` and `idle` show nothing.
 - **Hover**: the streak shows the streak rule. The totals show the totals for today and the all-time count. The image shows the muscle names. Each button shows what it does.
 - **Streak**: days in a row with one or more done exercises. A Saturday or Sunday with none does not break it. Today with none does not break it.
-- **Refresh**: the block reads the state when `~/.config/herdr-app/data/exercise/` changes, and each 30 seconds (the cooldown and the snooze end with no file change).
+- **Refresh**: the block reads the state when the person's files change, and each 30 seconds (the cooldown and the snooze end with no file change).
 
 ## Built from
 
@@ -46,7 +46,8 @@ With no exercise pending, the body is one `dim` line and one row of buttons:
   - The countdown is one `cx.spawn` loop with `cx.sleep` to the next second, then `cx.notify()`.
   - The image is `image(pending.figure)`, a path below the app folder.
 - **`exercise.py`** (Python 3, standard library, plus Pillow for the image): all the logic. Each command except `prompt` prints the state as one JSON object: `pending` (the exercise, with `muscles` and `figure`), `done_today`, `reps_today`, `seconds_today`, `done_total`, `streak`, `snoozed_until`, `next_after`, `snooze_minutes`, `onboarding`, `equipment`, `equipment_options`, and `error` if there is a problem.
-  - `prompt` is the hook mode: it prints nothing and always exits with code 0.
+  - `prompt` is the hook mode, run by a Claude Code `UserPromptSubmit` hook: it prints nothing and always exits with code 0. It does nothing when `CLAUDE_CODE_ENTRYPOINT` starts with `sdk` (a headless run).
+  - The mod watches `<appHome>/data/exercise/` with `watchFolder` and reads the state on each change.
   - `equipment <a,b,...>` records the person's equipment.
   - A file lock in the system's temporary folder makes concurrent hooks safe. State writes are atomic.
 - **The person's files**, in `~/.config/herdr-app/data/exercise/`: `exercises.json` (copied from the mod on the first run), `state.json`, `log.jsonl`, `profile.json`.
