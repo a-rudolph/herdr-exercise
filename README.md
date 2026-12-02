@@ -14,9 +14,11 @@ When you send a prompt to Claude Code, this mod can give you the next exercise: 
 
 ## Install
 
-Ask Claude in a Herdr app terminal:
+Tell your agent:
 
-> Install the Herdr mod from https://github.com/a-rudolph/herdr-exercise
+```text
+Read ~/.config/herdr-app/AGENTS.md, then add this mod: https://github.com/a-rudolph/herdr-exercise
+```
 
 The agent copies the mod, adds the block to your layout, adds one hook to `~/.claude/settings.json`, and asks you which equipment you have. The steps are in [`mods/exercise/INSTALL.md`](mods/exercise/INSTALL.md).
 
