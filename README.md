@@ -38,6 +38,10 @@ Your list and settings are in `~/.config/herdr-app/data/exercise/exercises.json`
 - It reads and writes files in `~/.config/herdr-app/data/exercise/` only.
 - It does not use the network.
 
+## License
+
+MIT. See [`LICENSE`](LICENSE).
+
 ## Credits
 
 The body shapes are from [react-body-highlighter](https://github.com/giavinh79/react-body-highlighter) by GV79, MIT License. See [`mods/exercise/body-LICENSE.txt`](mods/exercise/body-LICENSE.txt).
